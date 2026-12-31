@@ -1275,7 +1275,13 @@ class Net {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
+        {
+          urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'],
+          username: 'peerjs',
+          credential: 'peerjsp',
+        },
       ],
+      sdpSemantics: 'unified-plan',
     };
   }
 
@@ -1340,8 +1346,16 @@ class Net {
     let opened = false;
     let settled = false;
 
+    // the room broker itself can hang: fail loudly instead of sitting on "بوصلك بالغرفة"
+    const brokerTimer = setTimeout(() => {
+      if (!opened) {
+        this.emit('error', 'مش قادر أوصل بسيرفر الغرف. اتأكد من النت وجرب تاني.');
+      }
+    }, 12000);
+
     peer.on('open', () => {
       opened = true;
+      clearTimeout(brokerTimer);
       const conn = peer.connect(Net.pid(code), { reliable: true });
       this.conn = conn;
       this.bindConn(conn, () => {
@@ -1349,9 +1363,17 @@ class Net {
       });
       setTimeout(() => {
         if (!settled) {
-          this.emit('error', 'وصلت للغرفة بس الاتصال بينكم ما اشتغلش. لو انتوا على شبكتين مختلفين، جربوا نفس شبكة الواي فاي.');
+          this.emit('error', 'وصلت للغرفة بس الاتصال بينكم ما اشتغلش. جرب تاني، ولو فضلت تفشل خلّي اللاعب الأول يعمل غرفة جديدة.');
         }
       }, 15000);
+    });
+
+    peer.on('disconnected', () => {
+      if (this.peer && !this.peer.destroyed) {
+        try {
+          this.peer.reconnect();
+        } catch (e) {}
+      }
     });
 
     peer.on('error', (err) => {
@@ -2612,6 +2634,7 @@ function snapshot() {
     ac: G.alertCam,
     ag: G.alertGuard,
     al: G.phase === 'lose' ? 1 : 0,
+    st: G.phase === 'play' ? 1 : 0,
   };
 }
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -2630,6 +2653,7 @@ function inflate(m) {
     alertGuard: m.ag,
     alarm: !!m.al,
     ping: null,
+    started: !!m.st,
   };
 }
 
@@ -2689,6 +2713,9 @@ function updateHud(dt, state) {
       prompt.classList.remove('hidden');
     } else if (near >= 0) {
       prompt.textContent = 'E تختبي في الدولاب';
+      prompt.classList.remove('hidden');
+    } else if (!G.loot && !G.doors[0] && Math.hypot(G.thief.x - 6, G.thief.z + 4) < 4.5) {
+      prompt.textContent = 'باب الخزنة مقفول — استنى الهاكر يفتحه';
       prompt.classList.remove('hidden');
     } else if (G.loot && !G.doors[1] && Math.hypot(G.thief.x - MAP.exit.x, G.thief.z - MAP.exit.z) < 5) {
       prompt.textContent = 'البوابة مقفولة — قول للاعب التاني يفتحها';
@@ -2753,7 +2780,7 @@ function wireNet() {
         if (G.phase === 'play') smoothState(remote, 1 / 60);
         else smoothState(remote, 1 / 60);
       }
-      if (role === 'hacker' && G.phase === 'lobby' && net.connected) {
+      if (role === 'hacker' && G.phase === 'lobby' && net.connected && remote.started) {
         // the round is live on the other side
         G.phase = 'play';
         $('lobby').classList.add('hidden');
